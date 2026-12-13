@@ -22,9 +22,13 @@ public sealed class FileTypeUtil : IFileTypeUtil
         ".flv", ".wtv", ".mpeg", ".mpg", ".m4v", ".3gp", ".webm", ".divx"
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> _videoLookup = _videoExts.GetAlternateLookup<ReadOnlySpan<char>>();
+
     private static readonly FrozenSet<string> _subtitleExts = new[] { ".srt", ".smi", ".ssa", ".ass", ".vtt" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     private static readonly FrozenSet<string> _artworkExts = new[] { ".png", ".jpeg", ".jpg", ".tbn", ".ext" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> _artworkLookup = _artworkExts.GetAlternateLookup<ReadOnlySpan<char>>();
 
     private static readonly FrozenSet<string> _audioExts = new[] { ".aac", ".alac", ".e-ac3", ".flac", ".mp3", ".m4a", ".wav" }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
@@ -71,7 +75,8 @@ public sealed class FileTypeUtil : IFileTypeUtil
     {
         List<FileInfo> files = await _fileUtil.GetAllFileInfoInDirectoryRecursivelySafe(directory).NoSync();
 
-        _logger.LogDebug("Filtering for video files in {dir}. Total files: {count}", directory, files.Count);
+        if (_logger.IsEnabled(LogLevel.Debug))
+            _logger.LogDebug("Filtering for video files in {dir}. Total files: {count}", directory, files.Count);
 
         // Upper bound: at most `files.Count` videos
         var result = new List<FileInfo>(files.Count);
@@ -89,7 +94,8 @@ public sealed class FileTypeUtil : IFileTypeUtil
         if (result.Capacity > result.Count + 32)
             result.TrimExcess();
 
-        _logger.LogDebug("Finished filtering. Video count: {count}", result.Count);
+        if (_logger.IsEnabled(LogLevel.Debug))
+            _logger.LogDebug("Finished filtering. Video count: {count}", result.Count);
         return result;
     }
 
@@ -113,7 +119,7 @@ public sealed class FileTypeUtil : IFileTypeUtil
     public bool IsVideoExtension(string extension) => _videoExts.Contains(extension);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool IsVideoExtension(ReadOnlySpan<char> extension) => _videoExts.GetAlternateLookup<ReadOnlySpan<char>>().Contains(extension);
+    private static bool IsVideoExtension(ReadOnlySpan<char> extension) => _videoLookup.Contains(extension);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsImageExtension(string extension) => _artworkExts.Contains(extension);
@@ -125,7 +131,7 @@ public sealed class FileTypeUtil : IFileTypeUtil
     public bool IsVideoFile(string pathOrFileName) => IsVideoExtension(Path.GetExtension(pathOrFileName.AsSpan()));
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public bool IsImageFile(string pathOrFileName) => _artworkExts.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(pathOrFileName.AsSpan()));
+    public bool IsImageFile(string pathOrFileName) => _artworkLookup.Contains(Path.GetExtension(pathOrFileName.AsSpan()));
 
     public bool? TryGetContainerMediaSet(string extension, out MediaFormatSet? set)
     {
