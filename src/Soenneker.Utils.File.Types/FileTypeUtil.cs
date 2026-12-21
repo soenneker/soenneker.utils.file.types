@@ -78,14 +78,18 @@ public sealed class FileTypeUtil : IFileTypeUtil
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("Filtering for video files in {dir}. Total files: {count}", directory, files.Count);
 
-        // Upper bound: at most `files.Count` videos
-        var result = new List<FileInfo>(files.Count);
+        // Skip non-video entries before sizing the result, including directories with no videos.
+        int first = 0;
+        while (first < files.Count && !IsVideoExtension(Path.GetExtension(files[first].Name.AsSpan())))
+            first++;
 
-        // Manual loop for speed and to avoid iterator allocs
-        for (int i = 0; i < files.Count; i++)
+        var result = new List<FileInfo>(files.Count - first);
+        if (first < files.Count)
+            result.Add(files[first]);
+
+        for (int i = first + 1; i < files.Count; i++)
         {
             FileInfo fi = files[i];
-            // Use Name + GetExtension to minimize substring size vs FullName
             if (IsVideoExtension(Path.GetExtension(fi.Name.AsSpan())))
                 result.Add(fi);
         }
