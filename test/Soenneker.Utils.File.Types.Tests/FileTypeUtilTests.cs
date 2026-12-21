@@ -1,3 +1,6 @@
+using System;
+using System.IO;
+using System.Threading.Tasks;
 using Soenneker.Utils.File.Types.Abstract;
 using Soenneker.Tests.HostedUnit;
 
@@ -19,5 +22,48 @@ public class FileTypeUtilTests : HostedUnitTest
     {
         if (!_util.IsVideoFile("video.Mp4") || _util.IsVideoFile("video.mp4.txt") || _util.IsVideoFile("video"))
             throw new System.InvalidOperationException("Video file extension lookup failed.");
+    }
+
+    [Test]
+    public void ExtensionLookupsPreserveSupportedFormatsAndIndependentCodecLists()
+    {
+        foreach (string ext in new[] { ".asf", ".avi", ".mov", ".mkv", ".mp4", ".wmv", ".m2ts", ".ts", ".mpegts", ".3gpp",
+                     ".flv", ".wtv", ".mpeg", ".mpg", ".m4v", ".3gp", ".webm", ".divx" })
+        {
+            if (!_util.IsVideoExtension(ext) || !_util.IsVideoFile("movie" + ext.ToUpperInvariant()))
+                throw new InvalidOperationException(ext);
+        }
+
+        if (!_util.IsAudioExtension(".E-AC3") || !_util.IsSubtitleExtension(".SsA") || !_util.IsImageFile("image.JpEg") ||
+            _util.IsImageExtension("jpg") || _util.IsAudioExtension(".mp4") || _util.IsVideoExtension(".mp4x"))
+            throw new InvalidOperationException("Unexpected media classification.");
+
+        if (_util.TryGetContainerMediaSet(".MkV", out var first) != true || first is null)
+            throw new InvalidOperationException("Expected MKV support.");
+
+        first.AudioCodecs.Clear();
+        first.VideoCodecs.Clear();
+        if (_util.TryGetContainerMediaSet(".mkv", out var next) != true || next is null ||
+            next.AudioCodecs.Count != 7 || next.VideoCodecs.Count != 9 || _util.TryGetContainerMediaSet(".mp4", out _) != false)
+            throw new InvalidOperationException("Codec lists must be independent.");
+    }
+
+    [Test]
+    public async Task FilteringAcrossMultipleBlocksPreservesAllVideoFiles()
+    {
+        string root = Directory.CreateTempSubdirectory("file-type-").FullName;
+        try
+        {
+            for (int i = 0; i < 150; i++)
+                System.IO.File.WriteAllText(Path.Combine(root, i + (i % 3 == 0 ? ".txt" : ".Mp4")), "");
+
+            var files = await _util.GetAllVideoFiles(root);
+            if (files.Count != 100 || files.Exists(file => file.Extension != ".Mp4"))
+                throw new InvalidOperationException("Unexpected video filter result.");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
 }
