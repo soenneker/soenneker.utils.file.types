@@ -66,4 +66,38 @@ public class FileTypeUtilTests : HostedUnitTest
             Directory.Delete(root, true);
         }
     }
+
+    [Test]
+    public async Task Recursive_scan_filters_before_materializing_and_preserves_the_snapshot()
+    {
+        string root = Directory.CreateTempSubdirectory("file-type-").FullName;
+        try
+        {
+            string nested = Directory.CreateDirectory(Path.Combine(root, "folder.mp4")).FullName;
+            System.IO.File.WriteAllText(Path.Combine(nested, "movie.MkV"), "abc");
+            System.IO.File.WriteAllText(Path.Combine(nested, "movie.mp4.txt"), "");
+            System.IO.File.WriteAllText(Path.Combine(root, "clip.TS"), "");
+
+            var videos = await _util.GetAllVideoFiles(root);
+            if (videos.Count != 2 || !videos.Exists(file => file.Name == "movie.MkV" && file.Length == 3))
+                throw new InvalidOperationException("Unexpected recursive scan result.");
+
+            int count = 0;
+            await foreach (FileInfo file in _util.EnumerateVideoFiles(root))
+            {
+                if (!videos.Exists(video => video.FullName == file.FullName))
+                    throw new InvalidOperationException("Unexpected snapshot entry.");
+
+                if (++count == 1)
+                    System.IO.File.WriteAllText(Path.Combine(nested, "later.mp4"), "");
+            }
+
+            if (count != 2 || (await _util.GetAllVideoFiles(Path.Combine(root, "missing"))).Count != 0)
+                throw new InvalidOperationException("Unexpected snapshot size.");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
 }

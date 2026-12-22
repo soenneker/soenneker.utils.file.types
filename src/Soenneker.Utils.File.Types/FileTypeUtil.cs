@@ -2,6 +2,8 @@
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Enumeration;
+using Soenneker.Utils.ExecutionContexts;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
@@ -34,6 +36,9 @@ public sealed class FileTypeUtil : IFileTypeUtil
 
     public async ValueTask<List<FileInfo>> GetAllVideoFiles(string directory)
     {
+        if (_fileUtil is Soenneker.Utils.File.FileUtil && !_logger.IsEnabled(LogLevel.Debug))
+            return await ScanVideos(directory).NoSync();
+
         List<FileInfo> files = await _fileUtil.GetAllFileInfoInDirectoryRecursivelySafe(directory).NoSync();
 
         if (_logger.IsEnabled(LogLevel.Debug))
@@ -45,6 +50,36 @@ public sealed class FileTypeUtil : IFileTypeUtil
             _logFiltered(_logger, result.Count, null);
         return result;
     }
+
+    private static readonly EnumerationOptions _recursiveOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = true,
+        AttributesToSkip = FileAttributes.ReparsePoint
+    };
+
+    // Keep the snapshot and offload behavior of FileUtil, but materialize only matching entries.
+    private static ValueTask<List<FileInfo>> ScanVideos(string directory) =>
+        ExecutionContextUtil.RunInlineOrOffload(static state =>
+        {
+            var videos = new List<FileInfo>();
+            try
+            {
+                var entries = new FileSystemEnumerable<FileInfo>((string)state, static (ref entry) => (FileInfo)entry.ToFileSystemInfo(), _recursiveOptions)
+                {
+                    ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory && IsVideoExtension(Path.GetExtension(entry.FileName))
+                };
+
+                foreach (FileInfo entry in entries)
+                    videos.Add(entry);
+            }
+            catch (Exception e) when (e is DirectoryNotFoundException or UnauthorizedAccessException or PathTooLongException)
+            {
+                // Return the partial snapshot just as the safe recursive scan does.
+            }
+
+            return videos;
+        }, directory, default);
 
     private static List<FileInfo> FilterVideos(List<FileInfo> files)
     {
@@ -109,13 +144,16 @@ public sealed class FileTypeUtil : IFileTypeUtil
 
     public async IAsyncEnumerable<FileInfo> EnumerateVideoFiles(string directory)
     {
-        List<FileInfo> files = await _fileUtil.GetAllFileInfoInDirectoryRecursivelySafe(directory).NoSync();
+        bool filtered = _fileUtil is Soenneker.Utils.File.FileUtil;
+        List<FileInfo> files = filtered
+            ? await ScanVideos(directory).NoSync()
+            : await _fileUtil.GetAllFileInfoInDirectoryRecursivelySafe(directory).NoSync();
 
         for (int i = 0; i < files.Count; i++)
         {
             FileInfo fi = files[i];
 
-            if (IsVideoExtension(Path.GetExtension(fi.Name.AsSpan())))
+            if (filtered || IsVideoExtension(Path.GetExtension(fi.Name.AsSpan())))
                 yield return fi;
         }
     }
@@ -136,16 +174,7 @@ public sealed class FileTypeUtil : IFileTypeUtil
     {
         3 => extension.Equals(".ts", StringComparison.OrdinalIgnoreCase),
         4 => extension.Equals(".mp4", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".mov", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".avi", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".mpg", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".m4v", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".wmv", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".asf", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".flv", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".wtv", StringComparison.OrdinalIgnoreCase) ||
-             extension.Equals(".3gp", StringComparison.OrdinalIgnoreCase),
+             IsOtherVideoExtension(extension),
         5 => extension.Equals(".webm", StringComparison.OrdinalIgnoreCase) ||
              extension.Equals(".mpeg", StringComparison.OrdinalIgnoreCase) ||
              extension.Equals(".m2ts", StringComparison.OrdinalIgnoreCase) ||
@@ -154,6 +183,23 @@ public sealed class FileTypeUtil : IFileTypeUtil
         7 => extension.Equals(".mpegts", StringComparison.OrdinalIgnoreCase),
         _ => false
     };
+
+    private static bool IsOtherVideoExtension(ReadOnlySpan<char> extension)
+    {
+        if (extension[1] is < (char)128 and not ('m' or 'M' or 'a' or 'A' or 'w' or 'W' or 'f' or 'F' or '3'))
+            return false;
+
+        return extension.Equals(".mkv", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".mov", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".avi", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".mpg", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".m4v", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".wmv", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".asf", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".flv", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".wtv", StringComparison.OrdinalIgnoreCase) ||
+               extension.Equals(".3gp", StringComparison.OrdinalIgnoreCase);
+    }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public bool IsImageExtension(string extension) => IsImageExtension(extension.AsSpan());
