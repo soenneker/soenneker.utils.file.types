@@ -1,3 +1,5 @@
+using Soenneker.Utils.Directory.Abstract;
+using Soenneker.Utils.File.Abstract;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -51,11 +53,11 @@ public class FileTypeUtilTests : HostedUnitTest
     [Test]
     public async Task FilteringAcrossMultipleBlocksPreservesAllVideoFiles()
     {
-        string root = Directory.CreateTempSubdirectory("file-type-").FullName;
+        string root = await Resolve<IDirectoryUtil>(true).CreateTempDirectory();
         try
         {
             for (int i = 0; i < 150; i++)
-                System.IO.File.WriteAllText(Path.Combine(root, i + (i % 3 == 0 ? ".txt" : ".Mp4")), "");
+                await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(root, i + (i % 3 == 0 ? ".txt" : ".Mp4")), "");
 
             var files = await _util.GetAllVideoFiles(root);
             if (files.Count != 100 || files.Exists(file => file.Extension != ".Mp4"))
@@ -63,20 +65,20 @@ public class FileTypeUtilTests : HostedUnitTest
         }
         finally
         {
-            Directory.Delete(root, true);
+            await Resolve<IDirectoryUtil>(true).Delete(root);
         }
     }
 
     [Test]
     public async Task Recursive_scan_filters_before_materializing_and_preserves_the_snapshot()
     {
-        string root = Directory.CreateTempSubdirectory("file-type-").FullName;
+        string root = await Resolve<IDirectoryUtil>(true).CreateTempDirectory();
         try
         {
-            string nested = Directory.CreateDirectory(Path.Combine(root, "folder.mp4")).FullName;
-            System.IO.File.WriteAllText(Path.Combine(nested, "movie.MkV"), "abc");
-            System.IO.File.WriteAllText(Path.Combine(nested, "movie.mp4.txt"), "");
-            System.IO.File.WriteAllText(Path.Combine(root, "clip.TS"), "");
+            string nested = (await Resolve<IFileUtil>(true).CreateDirectory(System.IO.Path.Combine(root, "folder.mp4"))).FullName;
+            await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(nested, "movie.MkV"), "abc");
+            await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(nested, "movie.mp4.txt"), "");
+            await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(root, "clip.TS"), "");
 
             var videos = await _util.GetAllVideoFiles(root);
             if (videos.Count != 2 || !videos.Exists(file => file.Name == "movie.MkV" && file.Length == 3))
@@ -89,15 +91,15 @@ public class FileTypeUtilTests : HostedUnitTest
                     throw new InvalidOperationException("Unexpected snapshot entry.");
 
                 if (++count == 1)
-                    System.IO.File.WriteAllText(Path.Combine(nested, "later.mp4"), "");
+                    await Resolve<IFileUtil>(true).Write(System.IO.Path.Combine(nested, "later.mp4"), "");
             }
 
-            if (count != 2 || (await _util.GetAllVideoFiles(Path.Combine(root, "missing"))).Count != 0)
+            if (count != 2 || (await _util.GetAllVideoFiles(System.IO.Path.Combine(root, "missing"))).Count != 0)
                 throw new InvalidOperationException("Unexpected snapshot size.");
         }
         finally
         {
-            Directory.Delete(root, true);
+            await Resolve<IDirectoryUtil>(true).Delete(root);
         }
     }
 }
